@@ -1,0 +1,16 @@
+function calculate(records){
+ const by=k=>records.filter(r=>r.kind===k).map(r=>({...r.data,id:r.id}));
+ const products=by('products'), purchases=by('purchases'),sales=by('sales'),returns=by('returns'), expenses=by('expenses'), bundles=by('bundles');
+ const order=(a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id);
+ const lots=new Map(),pending=new Map(), balances=new Map(), result=new Map(), rr=new Map(), warnings=[];
+ const arr=(m,k)=>{if(!m.has(k))m.set(k,[]);return m.get(k)};
+ function add(p,q,c){if(q<=0)return;let queue=arr(pending,p);while(q>0&&queue.length){let x=queue[0],n=Math.min(q,x.left);x.alloc.push({p,q:n,c});x.left-=n;q-=n;if(!x.left)queue.shift()}if(q)arr(lots,p).push({q,c});}
+ function take(p,q,alloc){let list=arr(lots,p);while(q>0&&list.length){let x=list[0],n=Math.min(q,x.q);alloc.push({p,q:n,c:x.c});q-=n;x.q-=n;if(!x.q)list.shift()}if(q)arr(pending,p).push({left:q,alloc});}
+ const events=[...purchases.map(x=>({...x,t:0})),...sales.map(x=>({...x,t:1})),...returns.map(x=>({...x,t:2}))].sort((a,b)=>a.date.localeCompare(b.date)||a.t-b.t||a.id.localeCompare(b.id));
+ for(const x of events){if(x.t===0){add(x.product,x.qty,x.cost);continue}if(x.t===1){let b=bundles.find(b=>b.id===x.product),parts=b?b.parts:[{product:x.product,qty:1}];let s={...x,parts,alloc:[],returned:0};result.set(x.id,s);for(let p of parts)take(p.product,p.qty*x.qty,s.alloc);continue}let s=result.get(x.sale);if(!s||x.qty>s.qty-s.returned){warnings.push('退貨無效 '+x.id);continue}let a=[];for(let p of s.parts){let need=p.qty*x.qty;for(let i=s.alloc.length-1;i>=0&&need;i--){let l=s.alloc[i];if(l.p!==p.product)continue;let n=Math.min(need,l.q-(l.ret||0));if(n>0){l.ret=(l.ret||0)+n;need-=n;a.push({p:l.p,q:n,c:l.c});add(l.p,n,l.c)}}if(need){for(let z of arr(pending,p.product)){if(z.alloc!==s.alloc)continue;let n=Math.min(need,z.left);z.left-=n;need-=n;}pending.set(p.product,arr(pending,p.product).filter(z=>z.left>0));if(need)warnings.push('退貨成本未配 '+x.id)}}s.returned+=x.qty;rr.set(x.id,{...x,alloc:a});}
+ for(let p of products){let l=arr(lots,p.id),q=arr(pending,p.id).reduce((a,b)=>a+b.left,0);balances.set(p.id,{qty:l.reduce((a,b)=>a+b.q,0)-q,value:l.reduce((a,b)=>a+b.q*b.c,0)});}
+ const cost=a=>a.reduce((n,x)=>n+x.q*x.c,0);for(let s of result.values()){s.cost=cost(s.alloc);s.missing=s.parts.reduce((n,p)=>n+p.qty*(s.qty-s.returned),0)-s.alloc.reduce((n,p)=>n+p.q-(p.ret||0),0);s.revenue=s.qty*s.price;s.net=s.revenue-s.cost-s.fee-s.shipping-s.other;}for(let r of rr.values())r.cost=cost(r.alloc);
+ function report(prefix){let ss=[...result.values()].filter(x=>x.date.startsWith(prefix)),rs=[...rr.values()].filter(x=>x.date.startsWith(prefix)),sum=(a,f)=>a.reduce((n,x)=>n+f(x),0);let revenue=sum(ss,x=>x.revenue)-sum(rs,x=>x.refund),c=sum(ss,x=>x.cost)-sum(rs,x=>x.cost),fee=sum(ss,x=>x.fee)-sum(rs,x=>x.feeRefund),shipping=sum(ss,x=>x.shipping),other=sum(ss,x=>x.other)+sum(expenses.filter(x=>x.date.startsWith(prefix)),x=>x.amount);return {revenue,cost:c,fee,shipping,other,net:revenue-c-fee-shipping-other,missing:sum(ss,x=>Math.max(0,x.missing))};}
+ return {products,purchases,sales,returns,expenses,bundles,result,rr,balances,report,warnings};
+}
+if(typeof module!=='undefined')module.exports=calculate;
